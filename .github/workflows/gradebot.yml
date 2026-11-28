@@ -8,9 +8,9 @@ on:
         description: Test to run
         type: choice
         options:
-          - project1
-          - project2
-        default: project1
+          - project-1
+          - project-2
+        default: project-1
 
 # Gradebot only needs to read the code.
 permissions:

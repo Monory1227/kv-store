@@ -15,6 +15,14 @@ def execute(database: Database, line: str) -> str:
             return _set(database, args)
         case "GET":
             return _get(database, args)
+        case "DEL":
+            return _delete(database, args)
+        case "EXISTS":
+            return _exists(database, args)
+        case "MSET":
+            return _mset(database, args)
+        case "MGET":
+            return _mget(database, args)
         case _:
             return "ERR unknown command"
 
@@ -34,3 +42,34 @@ def _get(database: Database, args: list[str]) -> str:
         return "ERR usage: GET <key>"
     value = database.get(args[0])
     return "" if value is None else value
+
+
+def _delete(database: Database, args: list[str]) -> str:
+    """Handle DEL <key>. Reply 1 if a key was removed, otherwise 0."""
+    if len(args) != 1:
+        return "ERR usage: DEL <key>"
+    return "1" if database.delete(args[0]) else "0"
+
+
+def _exists(database: Database, args: list[str]) -> str:
+    """Handle EXISTS <key>. Reply 1 if the key is stored, otherwise 0."""
+    if len(args) != 1:
+        return "ERR usage: EXISTS <key>"
+    return "1" if database.exists(args[0]) else "0"
+
+
+def _mset(database: Database, args: list[str]) -> str:
+    """Handle MSET <key> <value> [<key> <value> ...]."""
+    if not args or len(args) % 2 != 0:
+        return "ERR usage: MSET <key> <value> [<key> <value> ...]"
+    # args[::2] is every key, and args[1::2] is every value.
+    database.set_many(list(zip(args[::2], args[1::2])))
+    return "OK"
+
+
+def _mget(database: Database, args: list[str]) -> str:
+    """Handle MGET <key> [<key> ...]. Print one line per key."""
+    if not args:
+        return "ERR usage: MGET <key> [<key> ...]"
+    # Same rule as GET: a missing key gives an empty line.
+    return "\n".join(_get(database, [key]) for key in args)

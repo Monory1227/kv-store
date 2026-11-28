@@ -24,6 +24,9 @@ class Database:
         self._log = log
         self._clock = clock  # Tests pass in a fake clock.
         self._index = Index()
+        # While a transaction is open, this holds the data as it was at BEGIN.
+        self._before_begin: Index | None = None
+        self._waiting: list[str] = []  # Records to save at COMMIT.
         # Rebuild the index by repeating every saved change in order.
         for record in log.replay():
             self._apply(record)
@@ -39,17 +42,17 @@ class Database:
 
     def set(self, key: str, value: str) -> None:
         """Store a value and save the change."""
-        self._commit([f"SET {key} {value}"])
+        self._write([f"SET {key} {value}"])
 
     def set_many(self, pairs: list[tuple[str, str]]) -> None:
         """Store several values as one commit: all are saved, or none are."""
-        self._commit([f"SET {key} {value}" for key, value in pairs])
+        self._write([f"SET {key} {value}" for key, value in pairs])
 
     def delete(self, key: str) -> bool:
         """Remove a key and save the change. Return False if it was missing."""
         if not self.exists(key):
             return False
-        self._commit([f"DEL {key}"])
+        self._write([f"DEL {key}"])
         return True
 
     def expire(self, key: str, duration: int) -> bool:
@@ -58,7 +61,7 @@ class Database:
             return False
         # Save the exact deadline, so a restart doesn't restart the countdown.
         deadline = self._clock() + duration * TTL_UNIT_MS
-        self._commit([f"EXPIREAT {key} {deadline}"])
+        self._write([f"EXPIREAT {key} {deadline}"])
         return True
 
     def ttl(self, key: str) -> int:
@@ -76,6 +79,34 @@ class Database:
         """Return the keys from start to end in order, skipping expired ones."""
         return [key for key in self._index.keys_between(start, end) if self.exists(key)]
 
+    def begin(self) -> bool:
+        """Start a transaction. Return False if one is already open."""
+        if self._before_begin is not None:
+            return False
+        # Work on a copy, so ABORT only has to put the original back.
+        self._before_begin = self._index
+        self._index = self._index.copy()
+        return True
+
+    def commit(self) -> bool:
+        """Save the transaction as one commit. Return False if none is open."""
+        if self._before_begin is None:
+            return False
+        if self._waiting:
+            self._log.append(self._waiting)
+        self._before_begin = None
+        self._waiting = []
+        return True
+
+    def abort(self) -> bool:
+        """Throw the transaction away. Return False if none is open."""
+        if self._before_begin is None:
+            return False
+        self._index = self._before_begin
+        self._before_begin = None
+        self._waiting = []
+        return True
+
     def _live_entry(self, key: str) -> Entry | None:
         """Return the key's entry. If its time is up, delete it first."""
         entry = self._index.lookup(key)
@@ -84,12 +115,18 @@ class Database:
         if self._clock() < entry.expires_at:
             return entry
         # Save the removal, because reloading doesn't check the clock.
-        self._commit([f"DEL {key}"])
+        self._write([f"DEL {key}"])
         return None
 
-    def _commit(self, records: list[str]) -> None:
-        """Save changes to disk first, then apply them in memory."""
-        self._log.append(records)
+    def _write(self, records: list[str]) -> None:
+        """Make changes. Outside a transaction, save them to disk first.
+
+        Inside a transaction, they wait in memory until COMMIT.
+        """
+        if self._before_begin is None:
+            self._log.append(records)
+        else:
+            self._waiting.extend(records)
         for record in records:
             self._apply(record)
 

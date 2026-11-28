@@ -29,6 +29,8 @@ def execute(database: Database, line: str) -> str:
             return _ttl(database, args)
         case "RANGE":
             return _range(database, args)
+        case "BEGIN" | "COMMIT" | "ABORT":
+            return _transaction(database, command, args)
         case _:
             return "ERR unknown command"
 
@@ -108,3 +110,16 @@ def _range(database: Database, args: list[str]) -> str:
     # Typing two quote marks, "", means no limit on that side.
     start, end = ["" if arg == '""' else arg for arg in args]
     return "\n".join([*database.keys_in_range(start, end), "END"])
+
+
+def _transaction(database: Database, command: str, args: list[str]) -> str:
+    """Handle BEGIN, COMMIT and ABORT."""
+    if args:
+        return f"ERR usage: {command}"
+    match command:
+        case "BEGIN":
+            return "OK" if database.begin() else "ERR transaction already open"
+        case "COMMIT":
+            return "OK" if database.commit() else "ERR no open transaction"
+        case _:
+            return "OK" if database.abort() else "ERR no open transaction"

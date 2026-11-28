@@ -66,6 +66,15 @@ class Index:
             del self._entries[position]
         return found
 
+    def copy(self) -> "Index":
+        """Return a separate copy. Changing the copy leaves this one alone."""
+        duplicate = Index()
+        for entry in self._entries:
+            clone = Entry(entry.key, entry.value)
+            clone.expires_at = entry.expires_at
+            duplicate._entries.append(clone)
+        return duplicate
+
     def keys(self) -> list[str]:
         """Return all keys in sorted order."""
         return [entry.key for entry in self._entries]

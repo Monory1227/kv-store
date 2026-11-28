@@ -2,13 +2,14 @@
 
 Entries stay in a list sorted by key. This allows binary search, and it
 makes range queries easy because neighboring keys are next to each other.
+A value is a string, a list, or a hash. A hash is another Index.
 """
 
 
 class Entry:
     """One key, its value and an optional time limit."""
 
-    def __init__(self, key: str, value: str) -> None:
+    def __init__(self, key: str, value: "str | list[str] | Index") -> None:
         self.key = key
         self.value = value
         # When the key expires, in milliseconds since 1970. None means never.
@@ -38,7 +39,7 @@ class Index:
         found = low < len(self._entries) and self._entries[low].key == key
         return low, found
 
-    def set(self, key: str, value: str) -> None:
+    def set(self, key: str, value: "str | list[str] | Index") -> None:
         """Add a key, or replace its value (last write wins).
 
         A new value starts with no time limit.
@@ -54,7 +55,7 @@ class Index:
         position, found = self._find(key)
         return self._entries[position] if found else None
 
-    def get(self, key: str) -> str | None:
+    def get(self, key: str) -> "str | list[str] | Index | None":
         """Return the key's value, or None if the key is missing."""
         entry = self.lookup(key)
         return None if entry is None else entry.value
@@ -70,7 +71,10 @@ class Index:
         """Return a separate copy. Changing the copy leaves this one alone."""
         duplicate = Index()
         for entry in self._entries:
-            clone = Entry(entry.key, entry.value)
+            value = entry.value
+            if not isinstance(value, str):
+                value = value.copy()  # Lists and hashes can change in place.
+            clone = Entry(entry.key, value)
             clone.expires_at = entry.expires_at
             duplicate._entries.append(clone)
         return duplicate
@@ -78,6 +82,10 @@ class Index:
     def keys(self) -> list[str]:
         """Return all keys in sorted order."""
         return [entry.key for entry in self._entries]
+
+    def items(self) -> "list[tuple[str, str | list[str] | Index]]":
+        """Return every (key, value) pair, sorted by key."""
+        return [(entry.key, entry.value) for entry in self._entries]
 
     def keys_between(self, start: str, end: str) -> list[str]:
         """Return the keys from start to end, including both, in order.

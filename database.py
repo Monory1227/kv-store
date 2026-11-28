@@ -12,6 +12,10 @@ from storage import Log
 TTL_UNIT_MS = 1
 
 
+class WrongTypeError(Exception):
+    """A command was used on the wrong kind of value."""
+
+
 def now_ms() -> int:
     """Return the current time in milliseconds since 1970."""
     return time.time_ns() // 1_000_000
@@ -32,9 +36,8 @@ class Database:
             self._apply(record)
 
     def get(self, key: str) -> str | None:
-        """Return the key's value, or None if the key is missing."""
-        entry = self._live_entry(key)
-        return None if entry is None else entry.value
+        """Return the key's string value, or None if the key is missing."""
+        return self._value(key, str)
 
     def exists(self, key: str) -> bool:
         """Return True if the key is stored."""
@@ -79,6 +82,59 @@ class Database:
         """Return the keys from start to end in order, skipping expired ones."""
         return [key for key in self._index.keys_between(start, end) if self.exists(key)]
 
+    def add_to(self, key: str, amount: int) -> int:
+        """Add to a number and return the result. A missing key counts as 0.
+
+        Raise ValueError if the value isn't a whole number.
+        """
+        current = self.get(key)
+        number = int("0" if current is None else current) + amount
+        # Unlike SET, UPDATE keeps the key's time limit.
+        self._write([f"UPDATE {key} {number}"])
+        return number
+
+    def hset(self, key: str, field: str, value: str) -> bool:
+        """Set one field in a hash. Return True if the field is new."""
+        is_new = self.hget(key, field) is None
+        self._write([f"HSET {key} {field} {value}"])
+        return is_new
+
+    def hget(self, key: str, field: str) -> str | None:
+        """Return a field's value, or None if the hash or field is missing."""
+        fields = self._value(key, Index)
+        return None if fields is None else fields.get(field)
+
+    def hgetall(self, key: str) -> list[tuple[str, str]]:
+        """Return every (field, value) pair in a hash, sorted by field."""
+        fields = self._value(key, Index)
+        return [] if fields is None else fields.items()
+
+    def push(self, key: str, value: str, left: bool) -> int:
+        """Add to the front or back of a list. Return the new length."""
+        items = self._value(key, list)
+        length = 1 if items is None else len(items) + 1
+        command = "LPUSH" if left else "RPUSH"
+        self._write([f"{command} {key} {value}"])
+        return length
+
+    def lrange(self, key: str, start: int, stop: int) -> list[str]:
+        """Return the list items from start to stop, including both.
+
+        Positions begin at 0. Negative ones count from the end (-1 is last).
+        """
+        items = self._value(key, list) or []
+        if start < 0:
+            start = max(start + len(items), 0)
+        if stop < 0:
+            stop += len(items)
+        if stop < start:
+            return []
+        return items[start : stop + 1]
+
+    def flush(self) -> None:
+        """Delete every key."""
+        self._write(["FLUSHDB"])
+
     def begin(self) -> bool:
         """Start a transaction. Return False if one is already open."""
         if self._before_begin is not None:
@@ -106,6 +162,15 @@ class Database:
         self._before_begin = None
         self._waiting = []
         return True
+
+    def _value(self, key: str, kind: type):
+        """Return the key's value if it is this kind, or None if it's missing."""
+        entry = self._live_entry(key)
+        if entry is None:
+            return None
+        if not isinstance(entry.value, kind):
+            raise WrongTypeError
+        return entry.value
 
     def _live_entry(self, key: str) -> Entry | None:
         """Return the key's entry. If its time is up, delete it first."""
@@ -141,5 +206,25 @@ class Database:
                 entry = self._index.lookup(key)
                 if entry is not None:
                     entry.expires_at = int(deadline)
+            case ["UPDATE", key, value]:
+                entry = self._index.lookup(key)
+                if entry is None:
+                    self._index.set(key, value)
+                else:
+                    entry.value = value
+            case ["HSET", key, field, value]:
+                self._find_or_create(key, Index).set(field, value)
+            case ["LPUSH", key, value]:
+                self._find_or_create(key, list).insert(0, value)
+            case ["RPUSH", key, value]:
+                self._find_or_create(key, list).append(value)
+            case ["FLUSHDB"]:
+                self._index = Index()
             case _:
                 raise ValueError(f"unreadable log record: {record!r}")
+
+    def _find_or_create(self, key: str, kind: type):
+        """Return the key's hash or list, first adding an empty one if needed."""
+        if self._index.lookup(key) is None:
+            self._index.set(key, kind())
+        return self._index.get(key)

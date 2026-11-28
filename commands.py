@@ -1,14 +1,20 @@
 """Turn one line of input into the reply to print."""
 
-from database import Database
+import hash_list_commands
+from database import Database, WrongTypeError
 
 
 def execute(database: Database, line: str) -> str:
     """Run one non-blank command line and return its reply."""
     parts = line.split()
-    command = parts[0].upper()
-    args = parts[1:]
+    try:
+        return _run(database, parts[0].upper(), parts[1:])
+    except WrongTypeError:
+        return "ERR wrong type"
 
+
+def _run(database: Database, command: str, args: list[str]) -> str:
+    """Send a command to the function that handles it."""
     # match is used instead of a lookup table, so no dictionary is needed.
     match command:
         case "SET":
@@ -31,6 +37,20 @@ def execute(database: Database, line: str) -> str:
             return _range(database, args)
         case "BEGIN" | "COMMIT" | "ABORT":
             return _transaction(database, command, args)
+        case "INCR" | "DECR":
+            return _count(database, command, args)
+        case "FLUSHDB":
+            return _flush(database, args)
+        case "HSET":
+            return hash_list_commands.hset(database, args)
+        case "HGET":
+            return hash_list_commands.hget(database, args)
+        case "HGETALL":
+            return hash_list_commands.hgetall(database, args)
+        case "LPUSH" | "RPUSH":
+            return hash_list_commands.push(database, command, args)
+        case "LRANGE":
+            return hash_list_commands.lrange(database, args)
         case _:
             return "ERR unknown command"
 
@@ -79,8 +99,14 @@ def _mget(database: Database, args: list[str]) -> str:
     """Handle MGET <key> [<key> ...]. Print one line per key."""
     if not args:
         return "ERR usage: MGET <key> [<key> ...]"
-    # Same rule as GET: a missing key gives an empty line.
-    return "\n".join(_get(database, [key]) for key in args)
+    lines = []
+    for key in args:
+        try:
+            # Same rule as GET: a missing key gives an empty line.
+            lines.append(_get(database, [key]))
+        except WrongTypeError:
+            lines.append("")  # A hash or list has no single value to show.
+    return "\n".join(lines)
 
 
 def _expire(database: Database, args: list[str]) -> str:
@@ -123,3 +149,21 @@ def _transaction(database: Database, command: str, args: list[str]) -> str:
             return "OK" if database.commit() else "ERR no open transaction"
         case _:
             return "OK" if database.abort() else "ERR no open transaction"
+
+
+def _count(database: Database, command: str, args: list[str]) -> str:
+    """Handle INCR <key> and DECR <key>. Reply with the new number."""
+    if len(args) != 1:
+        return f"ERR usage: {command} <key>"
+    try:
+        return str(database.add_to(args[0], 1 if command == "INCR" else -1))
+    except ValueError:
+        return "ERR value is not an integer"
+
+
+def _flush(database: Database, args: list[str]) -> str:
+    """Handle FLUSHDB."""
+    if args:
+        return "ERR usage: FLUSHDB"
+    database.flush()
+    return "OK"

@@ -6,11 +6,13 @@ makes range queries easy because neighboring keys are next to each other.
 
 
 class Entry:
-    """One key and its value."""
+    """One key, its value and an optional time limit."""
 
     def __init__(self, key: str, value: str) -> None:
         self.key = key
         self.value = value
+        # When the key expires, in milliseconds since 1970. None means never.
+        self.expires_at: int | None = None
 
 
 class Index:
@@ -37,17 +39,25 @@ class Index:
         return low, found
 
     def set(self, key: str, value: str) -> None:
-        """Add a key, or replace its value (last write wins)."""
+        """Add a key, or replace its value (last write wins).
+
+        A new value starts with no time limit.
+        """
         position, found = self._find(key)
         if found:
-            self._entries[position].value = value
+            self._entries[position] = Entry(key, value)
         else:
             self._entries.insert(position, Entry(key, value))
 
+    def lookup(self, key: str) -> Entry | None:
+        """Return the key's whole entry, or None if the key is missing."""
+        position, found = self._find(key)
+        return self._entries[position] if found else None
+
     def get(self, key: str) -> str | None:
         """Return the key's value, or None if the key is missing."""
-        position, found = self._find(key)
-        return self._entries[position].value if found else None
+        entry = self.lookup(key)
+        return None if entry is None else entry.value
 
     def delete(self, key: str) -> bool:
         """Remove a key. Return True if it was there."""
@@ -59,3 +69,19 @@ class Index:
     def keys(self) -> list[str]:
         """Return all keys in sorted order."""
         return [entry.key for entry in self._entries]
+
+    def keys_between(self, start: str, end: str) -> list[str]:
+        """Return the keys from start to end, including both, in order.
+
+        An empty string means there is no limit on that side.
+        """
+        # "" sorts before every key, so an empty start begins at position 0.
+        position, _ = self._find(start)
+        matches = []
+        while position < len(self._entries):
+            key = self._entries[position].key
+            if end and key > end:
+                break
+            matches.append(key)
+            position += 1
+        return matches

@@ -23,6 +23,12 @@ def execute(database: Database, line: str) -> str:
             return _mset(database, args)
         case "MGET":
             return _mget(database, args)
+        case "EXPIRE":
+            return _expire(database, args)
+        case "TTL":
+            return _ttl(database, args)
+        case "RANGE":
+            return _range(database, args)
         case _:
             return "ERR unknown command"
 
@@ -73,3 +79,32 @@ def _mget(database: Database, args: list[str]) -> str:
         return "ERR usage: MGET <key> [<key> ...]"
     # Same rule as GET: a missing key gives an empty line.
     return "\n".join(_get(database, [key]) for key in args)
+
+
+def _expire(database: Database, args: list[str]) -> str:
+    """Handle EXPIRE <key> <time>. Reply 1 if the key exists, otherwise 0."""
+    usage = "ERR usage: EXPIRE <key> <time>"
+    if len(args) != 2:
+        return usage
+    key, text = args
+    try:
+        duration = int(text)
+    except ValueError:
+        return usage
+    return "1" if database.expire(key, duration) else "0"
+
+
+def _ttl(database: Database, args: list[str]) -> str:
+    """Handle TTL <key>."""
+    if len(args) != 1:
+        return "ERR usage: TTL <key>"
+    return str(database.ttl(args[0]))
+
+
+def _range(database: Database, args: list[str]) -> str:
+    """Handle RANGE <start> <end>. Print each key on a line, then END."""
+    if len(args) != 2:
+        return "ERR usage: RANGE <start> <end>"
+    # Typing two quote marks, "", means no limit on that side.
+    start, end = ["" if arg == '""' else arg for arg in args]
+    return "\n".join([*database.keys_in_range(start, end), "END"])
